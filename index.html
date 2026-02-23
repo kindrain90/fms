@@ -1,0 +1,289 @@
+
+    <!DOCTYPE html>
+    <html lang="ko">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Cinema Monitoring Dashboard</title>
+        <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+        <meta http-equiv="Pragma" content="no-cache">
+        <meta http-equiv="Expires" content="0">
+        <!-- 최후의 보루: AJAX가 실패하더라도 1분마다 전체 페이지 강제 새로고침 -->
+        <meta http-equiv="refresh" content="60">
+        <style>
+            :root {
+                --bg-color: #121212;
+                --card-bg: #1e1e1e;
+                --text-main: #ffffff;
+                --text-sub: #aaaaaa;
+                --accent: #8b5cf6;
+                --border: #333;
+                --status-playing: #3b82f6;  /* Blue (상영중) */
+                --status-cleaning: #ef4444; /* Red (청소중) */
+                --status-ready: #10b981;    /* Green (대기) */
+                --status-ad: #f59e0b;       /* Orange (광고/입장) */
+            }
+            body { 
+                background-color: var(--bg-color); 
+                color: var(--text-main); 
+                font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+                margin: 0; padding: 20px;
+            }
+            header {
+                display: flex; justify-content: space-between; align-items: center;
+                margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 10px;
+            }
+            h1 { margin: 0; font-size: 1.5rem; }
+            .update-time { color: var(--text-sub); font-size: 0.9rem; }
+            
+            .grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+                gap: 15px;
+            }
+            
+            .card {
+                background: var(--card-bg);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 15px;
+                position: relative;
+                box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+                transition: transform 0.2s;
+            }
+            .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+            
+            .screen-header {
+                display: flex; justify-content: space-between; align-items: center;
+                margin-bottom: 10px;
+            }
+            .screen-name { font-size: 1.2rem; font-weight: bold; color: #ffffff; }
+            
+            .badges-wrap { display: flex; gap: 5px; align-items: center; }
+            
+            .round-badge { 
+                background: #333; padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; color: #ddd; 
+            }
+            
+            .grade-badge {
+                padding: 1px 5px; border-radius: 3px; font-size: 0.75rem; font-weight: bold; color: #fff; vertical-align: text-bottom; margin-left: 4px;
+            }
+            .grade-all { background: #10b981; } /* Green */
+            .grade-12 { background: #3b82f6; }  /* Blue */
+            .grade-15 { background: #f59e0b; }  /* Yellow (Amber) */
+            .grade-19 { background: #ef4444; }  /* Red */
+            
+            .movie-title { font-size: 1.1rem; font-weight: 600; margin-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 1.4rem;}
+            
+            .info-row { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 0.95rem; }
+            .seats { font-weight: bold; } /* Color determined inline */
+            .time { color: var(--text-main); font-size: 1rem; font-weight: 500; }
+            
+            .cleaner-box {
+                margin-top: 15px;
+                padding-top: 10px;
+                border-top: 1px solid var(--border);
+                display: flex; justify-content: space-between; align-items: center;
+            }
+            .cleaner-label { font-size: 0.85rem; color: var(--text-sub); }
+            .cleaner-name { font-weight: bold; color: #ffffff; }
+            
+            .status-bar {
+                height: 4px; border-radius: 2px;
+                background: var(--status-ready);
+                margin-top: 10px;
+            }
+        <style>
+            .loading-bar {
+                position: fixed; top: 0; left: 0; height: 3px; background: var(--accent);
+                width: 0; transition: width 0.3s; z-index: 1000;
+            }
+            #update-status { font-size: 0.75rem; color: #444; margin-top: 2px; }
+        </style>
+    </head>
+    <body>
+        <div class="loading-bar" id="loading-bar"></div>
+        <header>
+            <div>
+                <h1>🎬 김해아울렛관 상영정보(1~6관)</h1>
+                <div id="realtime-clock" style="font-size: 1.2rem; font-weight: bold; color: var(--accent); margin-top: 5px;"></div>
+            </div>
+            <div style="text-align: right;">
+                <div class="update-time" id="last-update-time">최근 업데이트: 20:37:14</div>
+                <div id="update-status">실시간 동기화됨</div>
+                <div style="font-size: 0.7rem; color: #555;">(2분마다 자동 갱신)</div>
+            </div>
+        </header>
+
+        <script>
+            // [1] 시계 기능
+            function updateClock() {
+                const now = new Date();
+                const hours = String(now.getHours()).padStart(2, '0');
+                const minutes = String(now.getMinutes()).padStart(2, '0');
+                const seconds = String(now.getSeconds()).padStart(2, '0');
+                document.getElementById('realtime-clock').innerText = `현재 시간: ${hours}:${minutes}:${seconds}`;
+            }
+            setInterval(updateClock, 1000);
+            updateClock();
+
+            // [2] 부드러운 부분 업데이트 기능 (Ajax)
+            // [2] 무조건 새로고침 (가장 확실한 방법)
+            function forceReload() {
+                // 현재 시간을 파라미터로 붙여서 강제 리로드
+                window.location.href = window.location.origin + window.location.pathname + '?t=' + new Date().getTime();
+            }
+
+            // 10초마다 무조건 페이지 전체를 새로고침
+            setInterval(forceReload, 10000);
+            
+            // 로딩바 애니메이션만 단순 표시
+            setTimeout(() => { 
+                document.getElementById('loading-bar').style.width = '100%';
+                setTimeout(() => { document.getElementById('loading-bar').style.width = '0'; }, 300);
+            }, 500);
+        </script>
+        <div class="grid">
+    
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">1관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">6회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">넘버원<span class="grade-badge grade-12">12</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">6/128 (5%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-ready); color: var(--status-ready); padding:0 4px; border-radius:3px;">대기</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">20:40 ~ 22:35</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">관리자</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-ready)"></div>
+            </div>
+        
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">2관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">4회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">왕과 사는 남자<span class="grade-badge grade-12">12</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">27/175 (16%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-playing); color: var(--status-playing); padding:0 4px; border-radius:3px;">상영중</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">19:10 ~ 21:17</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">김민석</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-playing)"></div>
+            </div>
+        
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">3관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">5회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">왕과 사는 남자<span class="grade-badge grade-12">12</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">48/249 (20%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-playing); color: var(--status-playing); padding:0 4px; border-radius:3px;">상영중</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">20:25 ~ 22:32</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">김민석</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-playing)"></div>
+            </div>
+        
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">4관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">5회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">왕과 사는 남자<span class="grade-badge grade-12">12</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">32/151 (22%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-playing); color: var(--status-playing); padding:0 4px; border-radius:3px;">상영중</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">19:40 ~ 21:47</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">김민석</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-playing)"></div>
+            </div>
+        
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">5관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">4회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">왕과 사는 남자<span class="grade-badge grade-12">12</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">18/145 (13%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-playing); color: var(--status-playing); padding:0 4px; border-radius:3px;">상영중</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">18:40 ~ 20:47</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">김민석</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-playing)"></div>
+            </div>
+        
+            <div class="card">
+                <div class="screen-header">
+                    <span class="screen-name">6관</span>
+                    <div class="badges-wrap">
+                        <span class="round-badge">5회차</span>
+                    </div>
+                </div>
+                <div class="movie-title">휴민트<span class="grade-badge grade-15">15</span></div>
+                <div class="info-row">
+                    <span class="seats" style="color:#ffffff">20/175 (12%)</span>
+                    <span class="status-badge" style="font-size:0.8rem; border:1px solid var(--status-playing); color: var(--status-playing); padding:0 4px; border-radius:3px;">상영중</span>
+                </div>
+                <div class="info-row">
+                    <span class="time">20:10 ~ 22:19</span>
+                </div>
+                
+                <div class="cleaner-box">
+                    <span class="cleaner-label">담당 드리미</span>
+                    <span class="cleaner-name">김민석</span>
+                </div>
+                <div class="status-bar" style="background: var(--status-playing)"></div>
+            </div>
+        
+        </div>
+    </body>
+    </html>
+    
